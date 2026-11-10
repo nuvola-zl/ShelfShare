@@ -46,3 +46,8 @@ logs/
 mvnw
 mvnw.cmd
 .gradle/
+# ========== 压测产物 ==========
+# JMeter HTML 报告体积大且每次压测重新生成，不入库（README 已贴关键截图）
+压力测试/report/
+*.jtl
+jmeter.log
