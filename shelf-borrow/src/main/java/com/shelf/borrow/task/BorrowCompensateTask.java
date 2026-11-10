@@ -22,8 +22,9 @@ public class BorrowCompensateTask {
     private final UserFeignApi userFeignApi;
 
     /**
-     * 每 5 分钟扫描一次
-     * 如果 pending 超过 10 分钟还没被消费完，回滚 Redis 库存 + 回滚用户额度
+     * 每 5 分钟扫描一次 pending 凭证
+     * 超过 2 小时未被消费 → 仅告警，提醒管理员人工处理（不做自动回滚，
+     * 避免与死信重试产生竞态导致重复扣减）
      */
 //    @Scheduled(cron = "0 */5 * * * ?")
 //    public void compensatePendingBorrow() {

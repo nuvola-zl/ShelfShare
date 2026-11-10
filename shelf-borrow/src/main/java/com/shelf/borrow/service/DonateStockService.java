@@ -13,6 +13,9 @@ import org.springframework.stereotype.Service;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+/*
+  保护 MQ 消费者的线程不被 donate 的故障拖死，把"卡死"变成"快速失败 + 死信 + 人工恢复"。
+ */
 public class DonateStockService {
 
     private final DonateFeignApi donateFeignApi;

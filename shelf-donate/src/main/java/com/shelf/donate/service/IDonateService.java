@@ -9,7 +9,13 @@ import java.util.List;
 
 public interface IDonateService extends IService<DonateRecord> {
 
+    /**
+     * 捐赠
+     */
     void donate(DonateSubmitDTO dto);
 
+    /**
+     * 查询我的捐赠记录
+     */
     List<DonateRecordVO> listMyDonates();
 }

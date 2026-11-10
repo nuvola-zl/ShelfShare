@@ -10,6 +10,7 @@ import java.io.IOException;
 
 @Component
 @Order(1)
+//请求来的时候，从请求头中获取用户信息，设置到UserContext中
 public class UserContextFilter implements Filter {
 
     @Override

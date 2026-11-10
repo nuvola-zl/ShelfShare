@@ -33,6 +33,9 @@ public class DonateServiceImpl extends ServiceImpl<DonateRecordMapper, DonateRec
     private final CourseBookMapper courseBookMapper;
     private final RabbitTemplate rabbitTemplate;
 
+    /**
+     * 捐赠
+     */
     @Override
     public void donate(DonateSubmitDTO dto) {
         Long userId = UserContext.getUserId();
@@ -57,7 +60,7 @@ public class DonateServiceImpl extends ServiceImpl<DonateRecordMapper, DonateRec
             throw new BusinessException(ErrorCode.PARAM_ERROR, "该教材不在预置目录中");
         }
 
-        // 3. 保存捐赠记录（状态 SUBMITTED，还没真正入库）
+        // 3. 保存捐赠记录（状态 PENDING，还没真正入库）
         DonateRecord record = new DonateRecord();
         record.setRequestId(dto.getRequestId());
         record.setUserId(userId);

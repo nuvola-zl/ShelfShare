@@ -33,7 +33,7 @@ public class BorrowApplyConsumer {
 
     private final BorrowRecordMapper borrowRecordMapper;
     private final DonateFeignApi donateFeignApi;
-    private final DonateStockService donateStockService;  // 【新增】
+    private final DonateStockService donateStockService;
 
     private final StringRedisTemplate redisTemplate;
 

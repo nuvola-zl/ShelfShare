@@ -6,6 +6,7 @@ import feign.RequestTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
+//请求服务间调用的时候，将用户信息设置到请求头中，防止被调用的服务没有用户信息，导致权限问题
 public class FeignUserInterceptor implements RequestInterceptor {
 
     @Override
