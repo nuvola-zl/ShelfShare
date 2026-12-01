@@ -1,5 +1,3 @@
-
-
 # 📚 Shelf — 校园教材共享循环平台
 
 > 基于微服务架构的校园教材捐赠、申领、借阅与归还一体化系统。
@@ -344,7 +342,7 @@ java -jar shelf-admin/target/shelf-admin.jar    # 8104
 
 ## 十、性能压测
 
-使用 JMeter 5.6.3 对核心热点功能「热门教材申领」（Redis 预扣库存 + MQ 异步削峰双路径）进行了压测，完整报告见 [压力测试/压测报告-申领接口.md](压力测试/压测报告-申领接口.md)，测试计划、造数与校验脚本均在 [压力测试/](压力测试/) 目录。
+使用 JMeter 5.6.3 对核心热点功能「热门教材申领」（Redis 预扣库存 + MQ 异步削峰双路径）进行了压测，前后两轮。**目录导航见 [压力测试/README.md](压力测试/README.md)**，修复前后数字对比见 [压测报告-竞态修复后对比.md](压力测试/压测报告-竞态修复后对比.md)，首轮详情见 [压测报告-申领接口.md](压力测试/压测报告-申领接口.md)。
 
 **测试模型**：500 线程阶梯加压（10→50→100→500，Ramp-up 300s），持续 15 分钟
 
@@ -362,7 +360,9 @@ java -jar shelf-admin/target/shelf-admin.jar    # 8104
 - ✅ Redis 预扣 + 乐观锁下**零超卖**，Redis 与 MySQL 库存完全一致
 - ✅ RabbitMQ 全程零积压，消费速率与生产速率持平（削峰填谷）
 - ✅ 500 用户额度全部正确打满（人均 5 本），quota 与实际记录零不一致
-- 🐛 压测发现 1 例同秒并发幂等竞态（0.08%），已定位根因并给出唯一索引兜底方案
+- 🐛 压测发现 1 例同秒并发幂等竞态（0.08%）→ **已修复并复测归零**：加生成列 + 唯一索引 `uk_active_user_isbn` + 消费端 `DuplicateKeyException` 兜底，复测 440.3 万请求下同类重复 **0 组**（详见 [修复闭环](压力测试/幂等竞态修复闭环.md)）
+
+**修复后复测（2026-12-01）**：440.3 万请求 / 15 分钟，吞吐 4892 QPS、平均 85ms、P99 155ms、错误率 0.97%；零超卖、零新增死信、竞态归零。数字较首轮更好主要因环境更干净，**非修复本身带来的性能提升**（修复仅加一索引 + 一次异常捕获）。
 
 ![压测总览](压力测试/images/02-dashboard.png)
 *申领接口压测总览：APDEX 0.974，194.8 万请求，失败均为业务拒绝*
@@ -372,6 +372,52 @@ java -jar shelf-admin/target/shelf-admin.jar    # 8104
 
 ![响应时间曲线](压力测试/images/02-OverTime.png)
 *响应时间随并发爬升变化：500 并发稳定期平均 ~235ms，无雪崩式恶化*
+
+---
+
+## 十一、单元测试
+
+核心业务逻辑已补单元测试，纯 Mockito 实现，**不依赖 MySQL / Redis / RabbitMQ / Nacos**，可离线直接跑：
+
+| 测试类 | 覆盖内容 | 用例数 |
+|---|---|---|
+| `shelf-borrow/.../BorrowServiceImplTest` | 登录校验、分布式锁、requestId 幂等、冻结/额度/重复 ISBN 拦截、热门 Redis 预扣 + MQ、非热门同步扣库、库存/额度补偿回滚、领取与归还状态机、业务异常错误码保留 | 15 |
+| `shelf-borrow/.../BorrowApplyConsumerTest` | MQ 正常落库、requestId 幂等、**唯一索引兜底并发重复申领**、落库异常的死信补偿 | 4 |
+| `shelf-donate/.../DonateStockServiceImplTest` | 乐观锁扣减、FIFO 实体书分配、库存不足/版本冲突、释放与归还幂等 | 10 |
+
+共 **29 个用例**，全部通过（0 失败 / 0 错误）。
+
+运行方式：
+
+```bash
+mvn -pl shelf-borrow,shelf-donate -am test \
+  -Dtest=BorrowServiceImplTest,DonateStockServiceImplTest,BorrowApplyConsumerTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+> 说明：`-Dsurefire.failIfNoSpecifiedTests=false` 是为了让被 `-am` 带出来的公共模块（本身没有这两个测试类）不报错。
+> 已修复：非热门路径 catch 现在保留业务异常的原始错误码（如额度满 `A03001`），只有未知异常才包装成 `B00001`。
+
+### 集成测试（SpringBootTest）
+
+另有 3 个重量级集成测试，会启动完整 Spring 容器，**依赖真实环境**（本地 MySQL `shelf` + 虚拟机 Redis/RabbitMQ/Nacos）：
+
+| 测试类 | 覆盖 | 依赖 |
+|---|---|---|
+| `shelf-borrow/.../SentinelFlowLimitTest` | 借阅记录接口限流 | MySQL + Redis(Sa-Token 会话) |
+| `shelf-borrow/.../DonateCircuitBreakerTest` | 捐赠接口熔断降级 | MySQL |
+| `shelf-user/.../LoginFlowLimitTest` | 登录接口限流 | MySQL |
+
+**必须带 `local` profile 运行**（否则用 `application.yaml` 里的占位密码 `your_password`，会报 `Access denied for user 'root'@'localhost'`）：
+
+```bash
+mvn -pl shelf-borrow,shelf-user -am test \
+  -Dtest=DonateCircuitBreakerTest,SentinelFlowLimitTest,LoginFlowLimitTest \
+  -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dspring.profiles.active=local
+```
+
+`application-local.yaml` 里配的是本机 MySQL(`root/123456`) 与虚拟机 `192.168.153.129` 上的中间件；运行环境不同就改这个文件，或用 `-DDB_PASSWORD=xxx -DREDIS_HOST=xxx` 等环境变量覆盖。3 个用例已全部通过。
 
 ---
 

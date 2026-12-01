@@ -311,6 +311,11 @@ public class BorrowServiceImpl extends ServiceImpl<BorrowRecordMapper, BorrowRec
                 )));
                 deadLetterRecordMapper.insert(dlr);
             }
+            // 业务异常保留原始错误码与提示（如额度已满 A03001），避免被统一包装成
+            // SYSTEM_ERROR 后前端只看到笼统的"申领失败"；仅未知异常才包装。
+            if (e instanceof BusinessException) {
+                throw (BusinessException) e;
+            }
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "申领失败，请重试");
         }
     }

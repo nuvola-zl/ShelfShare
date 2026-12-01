@@ -7,6 +7,7 @@ import com.shelf.api.dto.donate.BookInstanceDTO;
 import com.shelf.api.dto.donate.DeductStockRequest;
 import com.shelf.api.dto.donate.ReleaseStockRequest;
 import com.shelf.api.feign.donate.DonateFeignApi;
+import com.shelf.api.feign.user.UserFeignApi;
 import com.shelf.borrow.domain.dto.BorrowApplyMessage;
 import com.shelf.borrow.entity.BorrowRecord;
 import com.shelf.borrow.mapper.BorrowRecordMapper;
@@ -34,6 +35,7 @@ public class BorrowApplyConsumer {
     private final BorrowRecordMapper borrowRecordMapper;
     private final DonateFeignApi donateFeignApi;
     private final DonateStockService donateStockService;
+    private final UserFeignApi userFeignApi;
 
     private final StringRedisTemplate redisTemplate;
 
@@ -80,7 +82,37 @@ public class BorrowApplyConsumer {
                 record.setBorrowTime(LocalDateTime.now());
                 record.setPickupDeadline(LocalDateTime.now().plusDays(7));
                 //record.setQrCode(Base64.getEncoder().encodeToString(msg.getRecordNo().getBytes()));////todo目前还不需要编码
-                borrowRecordMapper.insert(record);
+
+                try {
+                    borrowRecordMapper.insert(record);
+                } catch (org.springframework.dao.DuplicateKeyException dupEx) {
+                    // 并发兜底：同步段的"是否已借"校验在异步落库前被两条请求同时放行，
+                    // 这里由 DB 唯一索引(uk_active_user_isbn)兜住。命中说明另一条同
+                    // user+isbn 的有效记录已落库，本条属于重复申领。
+                    // 处理：释放本次多扣的库存 + 多占的额度，删 pending，直接 ACK（不进死信）。
+                    log.warn("并发重复申领被唯一索引拦截，按幂等成功处理: recordNo={}, userId={}, isbn={}",
+                            msg.getRecordNo(), msg.getUserId(), msg.getIsbn());
+
+                    ReleaseStockRequest releaseReq = new ReleaseStockRequest();
+                    releaseReq.setInstanceId(instance.getInstanceId());
+                    releaseReq.setIsbn(msg.getIsbn());
+                    Result<Void> releaseResult = donateFeignApi.releaseStock(releaseReq);
+                    if (!releaseResult.isSuccess()) {
+                        log.error("重复申领回滚库存失败: instanceId={}, msg={}",
+                                instance.getInstanceId(), releaseResult.getMsg());
+                    }
+                    // 额度在 apply() 同步阶段已占用，重复申领也要释放，否则用户额度被多扣
+                    try {
+                        userFeignApi.decreaseBorrowCount(msg.getUserId(), msg.getRequestId());
+                    } catch (Exception ex) {
+                        log.error("重复申领回滚额度失败，需人工补偿: userId={}, requestId={}",
+                                msg.getUserId(), msg.getRequestId());
+                    }
+
+                    redisTemplate.delete("borrow:pending:" + msg.getRecordNo());
+                    channel.basicAck(deliveryTag, false);
+                    return;
+                }
 
                 // 3. 【注意】额度在 apply() 同步阶段已占用，此处不再重复增加
 
